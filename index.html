@@ -1,39 +1,27 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Abdul Rehman — Site &amp; Vendor Tracker</title>
-<style>
-  html,body{margin:0;height:100%;background:#101319;color:#f3f5f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
-  .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
-  .dot{width:38px;height:38px;border-radius:50%;background:#b8ff1a;color:#101319;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;animation:p 1.2s ease-in-out infinite}
-  @keyframes p{50%{opacity:.45}}
-  button{background:#b8ff1a;color:#101319;border:0;border-radius:999px;padding:10px 20px;font-weight:800;font-size:14px;cursor:pointer}
-  .err{display:none;max-width:340px;font-size:14px;color:#cbd2dc}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="dot">AR</div>
-  <div id="msg">Loading Site Tracker…</div>
-  <div class="err" id="err">Could not reach the tracker. Check your internet connection and try again.<br><br><button onclick="location.reload()">Try again</button></div>
-</div>
 <script>
-// Apps Script web app that stores everything in the Google Sheet
-var EXEC = 'https://script.google.com/macros/s/AKfycbwpGMDWIU3PZAAZLaGbEF-0Z5YXUq6O0KINWNY8wL8y6gN7PwerB4Btq9kx5TnxV7lq/exec';
-
-// Recreates google.script.run on top of the JSON API, so the tracker code runs unchanged
-// and requests carry no Google cookies (avoids the multi-account error).
-function installBridge(EXEC) {
-  function call(fn, args) {
+/* Bridge: replaces google.script.run with plain HTTPS calls to the Apps Script JSON API.
+   No Google sign-in or cookies are involved, so it works on every browser and phone. */
+(function () {
+  var EXEC = 'https://script.google.com/macros/s/AKfycbwpGMDWIU3PZAAZLaGbEF-0Z5YXUq6O0KINWNY8wL8y6gN7PwerB4Btq9kx5TnxV7lq/exec';
+  function call(fn, args, tries) {
+    var ctrl = ('AbortController' in window) ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 25000) : null;
     return fetch(EXEC, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ fn: fn, args: args })
+      body: JSON.stringify({ fn: fn, args: args }),
+      signal: ctrl ? ctrl.signal : undefined
     }).then(function (r) { return r.json(); }).then(function (d) {
+      if (timer) clearTimeout(timer);
       if (!d.ok) throw new Error(d.error || 'Server error');
       return d.result;
+    }).catch(function (e) {
+      if (timer) clearTimeout(timer);
+      if ((tries || 0) < 2) return new Promise(function (res) { setTimeout(res, 1500); }).then(function () { return call(fn, args, (tries || 0) + 1); });
+      throw e;
     });
   }
   function runner(onOk, onFail) {
@@ -44,32 +32,920 @@ function installBridge(EXEC) {
         if (name === 'withUserObject') return function () { return runner(onOk, onFail); };
         return function () {
           var args = Array.prototype.slice.call(arguments);
-          call(String(name), args).then(function (r) { if (onOk) onOk(r); })
-            .catch(function (e) { if (onFail) onFail(e); });
+          call(String(name), args, 0).then(function (r) { if (onOk) onOk(r); }).catch(function (e) { if (onFail) onFail(e); });
         };
       }
     });
   }
   window.google = { script: { run: runner(null, null) } };
-}
-
-(function load(attempt) {
-  fetch(EXEC + '?raw=1')
-    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
-    .then(function (html) {
-      if (html.indexOf('<html') === -1) throw new Error('Bad response');
-      var bridge = '<script>(' + installBridge.toString() + ')(' + JSON.stringify(EXEC) + ');<\/script>';
-      html = html.replace(/<head[^>]*>/i, function (m) { return m + bridge; });
-      document.open();
-      document.write(html);
-      document.close();
-    })
-    .catch(function () {
-      if (attempt < 2) return setTimeout(function () { load(attempt + 1); }, 1500);
-      document.getElementById('msg').style.display = 'none';
-      document.getElementById('err').style.display = 'block';
-    });
-})(0);
+})();
 </script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Abdul Rehman — Site & Vendor Tracker</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus&#43;Jakarta&#43;Sans:wght@300;400;500;600;700;800&amp;display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #101319;
+      color: #f3f5f8;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .dark-card { background: #1b2029; border: 1px solid rgba(255,255,255,0.06); }
+    .dark-subcard { background: #232936; border: 1px solid rgba(255,255,255,0.06); }
+    .lime-btn { background: #b8ff1a; color: #101319; }
+    .lime-btn:hover { background: #c8ff4d; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .modal-bg { background: rgba(10, 12, 18, 0.78); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  </style>
+</head>
+<body class="px-3 sm:px-6 lg:px-10 py-4 sm:py-6">
+  <div class="max-w-7xl mx-auto space-y-5">
+
+    
+    <header class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-full bg-[#b8ff1a] text-[#101319] flex items-center justify-center font-extrabold text-sm">AR</div>
+          <div>
+            <div class="text-sm font-semibold tracking-tight text-white">Site Command</div>
+            <div class="flex items-center gap-1.5 text-[11px] text-slate-400">
+              <span class="w-1.5 h-1.5 rounded-full bg-[#b8ff1a]"></span>
+              <span id="sync-status">Ready · Mon–Sat 6 PM PKT Cutoff</span>
+            </div>
+          </div>
+        </div>
+        <button id="btn-wa-mobile" type="button" class="lg:hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full lime-btn text-xs font-bold">
+          <i data-lucide="send" class="w-3.5 h-3.5"></i> WhatsApp
+        </button>
+      </div>
+
+      
+      <nav class="inline-flex items-center p-1.5 rounded-full bg-white text-[#151921] shadow-lg self-start lg:self-auto overflow-x-auto max-w-full no-scrollbar">
+        <button id="tab-tasks" type="button" class="px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition">My Tasks</button>
+        <button id="tab-payments" type="button" class="px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition">Payment Gate</button>
+        <button id="tab-manager" type="button" class="px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition">Manager View</button>
+      </nav>
+
+      
+      <div class="hidden lg:flex items-center gap-2">
+        <button id="btn-wa-checkin" type="button" class="inline-flex items-center gap-2 px-4 py-2 rounded-full lime-btn text-xs font-bold transition">
+          <i data-lucide="send" class="w-3.5 h-3.5"></i> Send Daily Check-In
+        </button>
+        <button id="btn-open-add" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full dark-card hover:bg-[#252c3a] text-white text-xs font-semibold transition">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add Task
+        </button>
+      </div>
+    </header>
+
+    
+    <div class="flex items-center justify-between gap-3">
+      <h1 id="page-heading" class="text-2xl sm:text-3xl font-light tracking-tight text-white">Abdul Rehman — Daily Tracker</h1>
+      <button id="btn-open-add-mobile" type="button" class="lg:hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full dark-card text-white text-xs font-semibold">
+        <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add Task
+      </button>
+    </div>
+
+    
+    <section id="kpi-row" class="grid grid-cols-1 lg:grid-cols-12 gap-4"></section>
+
+    
+    <section id="filter-row" class="flex flex-wrap items-center gap-2.5">
+      <div class="flex items-center gap-2 text-xs text-slate-400 mr-1">
+        <span>Active filters</span>
+        <span id="filter-count" class="w-5 h-5 rounded-full bg-white text-[#101319] text-[10px] font-extrabold inline-flex items-center justify-center">0</span>
+      </div>
+      <select id="filter-site" class="px-3.5 py-2 rounded-full dark-card text-xs text-slate-200 focus:outline-none focus:border-[#b8ff1a]">
+        <option value="all">All sites</option>
+        <option value="Burewala House">Burewala House</option>
+        <option value="Ennis Property">Ennis Property</option>
+        <option value="Mesquite / Clinics">Mesquite / Clinics</option>
+        <option value="Farmhouse">Farmhouse</option>
+      </select>
+      <select id="filter-status" class="px-3.5 py-2 rounded-full dark-card text-xs text-slate-200 focus:outline-none focus:border-[#b8ff1a]">
+        <option value="all">All statuses</option>
+        <option value="overdue">Overdue 24h+</option>
+        <option value="active">In Progress</option>
+        <option value="waiting">Waiting Vendor</option>
+        <option value="ready_pay">Ready to Pay</option>
+        <option value="completed">Completed</option>
+      </select>
+      <div class="relative flex-1 min-w-[200px] max-w-xs ml-auto">
+        <input id="search-input" type="text" placeholder="Search task, vendor, site..." class="w-full pl-4 pr-9 py-2 rounded-full dark-card text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#b8ff1a]" />
+        <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2"></i>
+      </div>
+    </section>
+
+    
+    <main id="main-workspace"></main>
+  </div>
+
+  
+  <div id="lock-modal" class="hidden fixed inset-0 z-50 modal-bg flex items-center justify-center p-4">
+    <div class="w-full max-w-2xl rounded-[28px] bg-[#161a22] border border-rose-500/40 p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-4">
+      <div>
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/20 text-rose-300 text-[11px] font-bold mb-2">
+          <i data-lucide="shield-alert" class="w-3.5 h-3.5"></i> MANDATORY MISSED-DAY CHECK-IN
+        </span>
+        <h2 class="text-xl font-semibold text-white">You missed your last working day's update (<span id="lock-missed-date"></span>)</h2>
+        <p class="text-xs text-slate-400 mt-1">Log what happened and your next follow-up date for each overdue item below to unlock today's board.</p>
+      </div>
+      <div id="lock-tasks-list" class="space-y-3"></div>
+      <div class="flex items-center justify-between pt-3 border-t border-white/10">
+        <span class="text-[11px] text-slate-400">Missed days stay permanently recorded in the Attendance & Audit Log sheets.</span>
+        <button id="btn-submit-lock" type="button" class="px-5 py-2.5 rounded-full lime-btn text-xs font-extrabold">Submit Catch-Up & Unlock</button>
+      </div>
+    </div>
+  </div>
+
+  
+  <div id="add-modal" class="hidden fixed inset-0 z-50 modal-bg flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-[28px] bg-[#1b2029] border border-white/10 p-6 shadow-2xl">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-base font-semibold text-white">Add Site / Vendor Task</h2>
+        <button id="add-close" type="button" class="w-8 h-8 rounded-full bg-white/10 text-slate-300 flex items-center justify-center">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <form id="add-form" class="space-y-3">
+        <input id="add-title" type="text" required placeholder="Task title (e.g., Chino Mesquite window repair)" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#12161e] border border-white/10 text-xs text-white focus:outline-none focus:border-[#b8ff1a]" />
+        <div class="grid grid-cols-2 gap-2.5">
+          <select id="add-site" class="px-3 py-2.5 rounded-2xl bg-[#12161e] border border-white/10 text-xs text-white">
+            <option value="Burewala House">Burewala House</option>
+            <option value="Ennis Property">Ennis Property</option>
+            <option value="Mesquite / Clinics">Mesquite / Clinics</option>
+            <option value="Farmhouse">Farmhouse</option>
+          </select>
+          <input id="add-vendor" type="text" required placeholder="Vendor / Contact Name" class="px-3 py-2.5 rounded-2xl bg-[#12161e] border border-white/10 text-xs text-white" />
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <input id="add-amount" type="text" placeholder="Amount / Quote (no phone/acct #)" class="px-3 py-2.5 rounded-2xl bg-[#12161e] border border-white/10 text-xs text-white" />
+          <input id="add-nextdate" type="date" required class="px-3 py-2.5 rounded-2xl bg-[#12161e] border border-white/10 text-xs text-white" />
+        </div>
+        <textarea id="add-note" rows="2" required placeholder="Current status / next concrete step" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#12161e] border border-white/10 text-xs text-white"></textarea>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" id="add-cancel" class="px-4 py-2 rounded-full bg-white/10 text-xs text-slate-300">Cancel</button>
+          <button type="submit" class="px-5 py-2 rounded-full lime-btn text-xs font-extrabold">Save Task</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  
+  <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[#b8ff1a] text-[#101319] text-xs font-extrabold shadow-xl"></div>
+
+  <script>
+    const STORAGE_KEY = 'abdul_rehman_site_tracker_v3';
+    const TZ = 'Asia/Karachi';
+
+    function pktDate(offsetDays = 0) {
+      const d = new Date(Date.now() + offsetDays * 86400000);
+      return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+    }
+
+    function pktDayLabel(offsetDays = 0) {
+      const d = new Date(Date.now() + offsetDays * 86400000);
+      return new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short' }).format(d);
+    }
+
+    function pktTimestamp() {
+      const d = new Date();
+      const dt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+      const tm = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: true }).format(d);
+      return dt + ' ' + tm + ' PKT';
+    }
+
+    
+    
+    function lastWorkingDatePkt() {
+      let offset = -1;
+      while (pktDayLabel(offset) === 'Sun') {
+        offset--;
+      }
+      return pktDate(offset);
+    }
+
+    
+    const INITIAL_TASKS = [
+      { id: 'ar1', code: '#BW-101', title: 'Burewala / Vehari / Sahiwal Architect Shortlist', site: 'Burewala House', vendor: 'Local Architects', status: 'overdue', amount: 'Quote pending', lastUpdated: pktDate(-1), nextFollowUp: pktDate(0), lastAction: 'Emma flagged pending Dec 3; need local architect quotes for site measurements.', blocker: 'Awaiting shortlisted firms & fee quotes', isPayment: false, payChecks: { liveVideo: false, cleanup: false, details: false }, payInfo: '' },
+      { id: 'ar2', code: '#BW-102', title: 'Dad Layout Revisions & Front Facade Design', site: 'Burewala House', vendor: "Dr. Ali's Father / Architect", status: 'active', amount: 'Design phase', lastUpdated: pktDate(-1), nextFollowUp: pktDate(1), lastAction: 'Logged 3 changes: keep 2 servant rooms + add kitchen/bath; guard room over baithak; incorporate front facade reference.', blocker: 'Needs architect site measurements', isPayment: false, payChecks: { liveVideo: false, cleanup: false, details: false }, payInfo: '' },
+      { id: 'ar3', code: '#BW-103', title: 'Burewala Contractor Bids (Faisal Bashir & Local)', site: 'Burewala House', vendor: 'Faisal Bashir / Local', status: 'waiting', amount: 'Rs. 2,600–3,400/SF', lastUpdated: pktDate(-2), nextFollowUp: pktDate(2), lastAction: 'Faisal Bashir requires complete structural drawings before finalizing estimate.', blocker: 'Waiting on structural drawings', isPayment: false, payChecks: { liveVideo: false, cleanup: false, details: false }, payInfo: '' },
+      { id: 'ar4', code: '#EN-201', title: '4 Security Cameras Placement & Power Outlets', site: 'Ennis Property', vendor: 'Donny', status: 'active', amount: 'Quote pending', lastUpdated: pktDate(0), nextFollowUp: pktDate(0), lastAction: 'Shared 4-camera floor plan with Dr. Ali; confirming power outlets with Donny for exact quote.', blocker: 'Awaiting Dr. Ali approval & Donny outlet reply', isPayment: true, payChecks: { liveVideo: false, cleanup: false, details: false }, payInfo: 'Donny — Quote pending' },
+      { id: 'ar5', code: '#EN-202', title: 'Handyman for Ennis Camera Installation', site: 'Ennis Property', vendor: 'Handyman / Donny', status: 'overdue', amount: 'TBD', lastUpdated: pktDate(-1), nextFollowUp: pktDate(0), lastAction: 'Dr. Ali handing cameras to Donny; need confirmed handyman backup & install date.', blocker: 'No confirmed install date yet', isPayment: true, payChecks: { liveVideo: false, cleanup: false, details: false }, payInfo: 'Handyman — Amount TBD' },
+      { id: 'ar6', code: '#MS-301', title: 'Chino Handyman Confirmation for Mesquite', site: 'Mesquite / Clinics', vendor: 'Chino', status: 'overdue', amount: 'TBD', lastUpdated: pktDate(-1), nextFollowUp: pktDate(0), lastAction: 'Chino said he will update when free; Emma flagged pending Dec 3.', blocker: 'Chino not giving firm arrival time', isPayment: true, payChecks: { liveVideo: false, cleanup: false, details: false }, payInfo: 'Chino — Amount TBD' },
+      { id: 'ar7', code: '#MS-302', title: 'Stuck Window Glass Inspection & Handyman Quote', site: 'Mesquite / Clinics', vendor: 'Mike / Handyman', status: 'active', amount: 'Quote pending', lastUpdated: pktDate(-1), nextFollowUp: pktDate(1), lastAction: 'Got photo from Mike; Mario already left site, finding handyman to inspect & price fix.', blocker: 'Need handyman site visit & quote', isPayment: true, payChecks: { liveVideo: false, cleanup: false, details: false }, payInfo: 'Window Handyman — Quote pending' },
+      { id: 'ar8', code: '#MS-303', title: 'Carport Debris Haul-Off & Leftover Paint Check', site: 'Mesquite / Clinics', vendor: 'Hauler / Mario', status: 'ready_pay', amount: '$504.41', lastUpdated: pktDate(-1), nextFollowUp: pktDate(0), lastAction: 'Carport downspout/siding verified; Mario left paint inside; confirm remaining debris haul-off.', blocker: 'Clarify exact haul-off scope with Emma', isPayment: true, payChecks: { liveVideo: true, cleanup: false, details: true }, payInfo: 'Mario Aguirre — $504.41' },
+      { id: 'ar9', code: '#FH-401', title: 'One-Story Farmhouse Simple Drawing Architect', site: 'Farmhouse', vendor: 'Architects (Emma area)', status: 'waiting', amount: 'Quote pending', lastUpdated: pktDate(-2), nextFollowUp: pktDate(1), lastAction: 'Dr. Ali requested simple 1-story farmhouse drawing near Emma neighborhood.', blocker: 'Need 2–3 architect quotes & timelines', isPayment: false, payChecks: { liveVideo: false, cleanup: false, details: false }, payInfo: '' }
+    ];
+
+    
+    function buildInitialAttendance() {
+      const lbl = pktDayLabel(0);
+      return [{ date: pktDate(0), label: lbl, status: lbl === 'Sun' ? 'off' : 'pending', count: 0 }];
+    }
+
+    let state = {
+      tab: 'tasks',
+      pillFilter: 'all',
+      siteFilter: 'all',
+      statusFilter: 'all',
+      search: '',
+      selectedId: 'ar1',
+      tasks: [],
+      attendance: [],
+      logs: [],
+      missedDate: null
+    };
+
+    function isAppsScript() {
+      return typeof google !== 'undefined' && google.script && google.script.run;
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    function esc(s) {
+      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function saveLocalCache() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          tasks: state.tasks, attendance: state.attendance, logs: state.logs
+        }));
+      } catch (e) {}
+    }
+
+    function applyServerData(data) {
+      if (!data) return;
+      if (Array.isArray(data.tasks) && data.tasks.length) state.tasks = data.tasks;
+      if (Array.isArray(data.attendance) && data.attendance.length) state.attendance = data.attendance;
+      if (Array.isArray(data.logs)) state.logs = data.logs;
+      saveLocalCache();
+    }
+
+    function loadState() {
+      if (isAppsScript()) {
+        state.tasks = JSON.parse(JSON.stringify(INITIAL_TASKS));
+        state.attendance = buildInitialAttendance();
+        state.logs = [];
+        google.script.run
+          .withSuccessHandler(data => {
+            if (data && Array.isArray(data.tasks) && data.tasks.length) {
+              applyServerData(data);
+              document.getElementById('sync-status').textContent = 'Google Sheet Live · 6 PM PKT';
+              checkWorkdayLock();
+              render();
+            } else {
+              
+              google.script.run
+                .withSuccessHandler(seeded => {
+                  if (seeded) applyServerData(seeded);
+                  document.getElementById('sync-status').textContent = 'Google Sheet Seeded · Live';
+                  render();
+                })
+                .saveTrackerData({
+                  tasks: state.tasks,
+                  attendance: state.attendance
+                });
+            }
+          })
+          .withFailureHandler(() => showToast('Sheet load retry needed'))
+          .getTrackerData();
+        return;
+      }
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const p = JSON.parse(raw);
+          if (Array.isArray(p.tasks) && p.tasks.length) {
+            state.tasks = p.tasks;
+            state.attendance = Array.isArray(p.attendance) && p.attendance.length ? p.attendance : buildInitialAttendance();
+            state.logs = Array.isArray(p.logs) ? p.logs : [];
+            return;
+          }
+        }
+      } catch (e) {}
+      state.tasks = JSON.parse(JSON.stringify(INITIAL_TASKS));
+      state.attendance = buildInitialAttendance();
+      state.logs = [];
+    }
+
+    
+    
+    function persistSingleTask(task, logEntry, recordAttendance) {
+      if (recordAttendance) {
+        const today = pktDate(0);
+        const todayRow = state.attendance.find(a => a.date === today);
+        if (todayRow) {
+          todayRow.status = 'done';
+          todayRow.count = (todayRow.count || 0) + 1;
+        } else {
+          state.attendance.push({ date: today, label: pktDayLabel(0), status: 'done', count: 1 });
+        }
+      }
+      if (logEntry) state.logs.unshift(logEntry);
+      saveLocalCache();
+
+      if (isAppsScript()) {
+        google.script.run
+          .withSuccessHandler(res => {
+            if (res && res.data) applyServerData(res.data);
+            document.getElementById('sync-status').textContent = 'Google Sheet Live · Saved';
+            render();
+          })
+          .withFailureHandler(() => showToast('Sheet sync retry needed'))
+          .saveTask(task, logEntry || null, !!recordAttendance);
+      }
+    }
+
+    
+    function persistDeleteTask(taskId, taskTitle, taskSite) {
+      const logEntry = { ts: pktTimestamp(), site: taskSite, task: taskTitle, status: 'deleted', note: 'Task removed' };
+      state.tasks = state.tasks.filter(x => x.id !== taskId);
+      state.selectedId = state.tasks[0] ? state.tasks[0].id : null;
+      state.logs.unshift(logEntry);
+      saveLocalCache();
+
+      if (isAppsScript()) {
+        google.script.run
+          .withSuccessHandler(res => {
+            if (res && res.data) applyServerData(res.data);
+            document.getElementById('sync-status').textContent = 'Google Sheet Live · Saved';
+            render();
+          })
+          .withFailureHandler(() => showToast('Sheet delete retry needed'))
+          .deleteTask(taskId, logEntry);
+      }
+    }
+
+    function statusMeta(st) {
+      const map = {
+        overdue:   { label: 'Overdue 24h+', cls: 'bg-rose-500/15 text-rose-400', light: 'bg-rose-100 text-rose-700' },
+        active:    { label: 'In Progress',  cls: 'bg-[#b8ff1a]/15 text-[#b8ff1a]', light: 'bg-lime-100 text-lime-800' },
+        waiting:   { label: 'Waiting',      cls: 'bg-amber-500/15 text-amber-300', light: 'bg-amber-100 text-amber-800' },
+        ready_pay: { label: 'Payment Gate', cls: 'bg-sky-500/15 text-sky-300', light: 'bg-sky-100 text-sky-800' },
+        completed: { label: 'Completed',    cls: 'bg-emerald-500/15 text-emerald-300', light: 'bg-emerald-100 text-emerald-800' }
+      };
+      return map[st] || map.active;
+    }
+
+    function calcStreak() {
+      const workDays = state.attendance.filter(a => a.status !== 'off');
+      let streak = 0;
+      for (let i = workDays.length - 1; i >= 0; i--) {
+        if (workDays[i].status === 'done') streak++;
+        else if (workDays[i].date === pktDate(0) && workDays[i].status === 'pending') continue;
+        else break;
+      }
+      const missed = workDays.filter(a => a.status === 'missed').length;
+      return { streak, missed, total: workDays.length };
+    }
+
+    function openWhatsApp(text) {
+      window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+    }
+
+    function buildCheckInText() {
+      const st = calcStreak();
+      const sites = ['Burewala House', 'Ennis Property', 'Mesquite / Clinics', 'Farmhouse'];
+      const lines = [
+        `*Abdul Rehman — Daily Site Check-In (${pktDate(0)})*`,
+        `Streak: ${st.streak} working days ✅${st.missed ? ` · ${st.missed} total missed ❌` : ''}`,
+        ''
+      ];
+      sites.forEach(site => {
+        const list = state.tasks.filter(t => t.site === site && t.status !== 'completed');
+        if (!list.length) return;
+        lines.push(`*${site}*`);
+        list.forEach(t => lines.push(`• ${t.title} [${statusMeta(t.status).label}] — ${t.lastAction} (Next: ${t.nextFollowUp})`));
+        lines.push('');
+      });
+      lines.push('@Rao Kamran Ali MD @Emma');
+      return lines.join('\n');
+    }
+
+    function buildChaseText() {
+      const overdue = state.tasks.filter(t => t.status === 'overdue' || t.lastUpdated < pktDate(0));
+      const lines = [`@Abdul Rehman — Your Site Tracker has *${overdue.length} overdue/unupdated items* as of ${pktDate(0)}:`, ''];
+      overdue.slice(0, 6).forEach((t, i) => lines.push(`${i + 1}. *${t.title}* (${t.site}) — Last updated ${t.lastUpdated}`));
+      lines.push('', 'Please update the tracker link now and post your Daily Check-In.');
+      return lines.join('\n');
+    }
+
+    
+    function checkWorkdayLock(forceDemo = false) {
+      const lastWorkDate = lastWorkingDatePkt();
+      let row = state.attendance.find(a => a.date === lastWorkDate);
+      if (forceDemo) {
+        if (!row) {
+          row = { date: lastWorkDate, label: 'Prev', status: 'missed', count: 0 };
+        }
+      }
+      const alreadyResolved = state.logs.some(l => l.note && l.note.indexOf('Resolved missed-day lock for ' + lastWorkDate) !== -1);
+      if (forceDemo || (row && row.status === 'missed' && !alreadyResolved)) {
+        state.missedDate = lastWorkDate;
+        const overdue = state.tasks.filter(t => t.status !== 'completed' && t.lastUpdated <= lastWorkDate).slice(0, 4);
+        const listToUse = overdue.length ? overdue : state.tasks.filter(t => t.status !== 'completed').slice(0, 3);
+        document.getElementById('lock-missed-date').textContent = lastWorkDate;
+        document.getElementById('lock-tasks-list').innerHTML = listToUse.map(t => `
+          <div class="p-4 rounded-2xl dark-subcard space-y-2" data-lock-id="${t.id}">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-white">${esc(t.title)}</span>
+              <span class="text-[11px] text-slate-400">${esc(t.site)}</span>
+            </div>
+            <input type="text" class="lock-action w-full px-3 py-2 rounded-xl bg-[#12161e] border border-white/10 text-xs text-white" placeholder="What actually happened on ${esc(lastWorkDate)}? (required)" />
+            <div class="grid grid-cols-2 gap-2">
+              <input type="text" class="lock-blocker px-3 py-2 rounded-xl bg-[#12161e] border border-white/10 text-xs text-white" placeholder="Reason / Blocker" value="${esc(t.blocker)}" />
+              <input type="date" class="lock-next px-3 py-2 rounded-xl bg-[#12161e] border border-white/10 text-xs text-white" value="${pktDate(0)}" />
+            </div>
+          </div>
+        `).join('');
+        document.getElementById('lock-modal').classList.remove('hidden');
+        if (window.lucide) lucide.createIcons();
+      }
+    }
+
+    function renderKpiRow() {
+      const open = state.tasks.filter(t => t.status !== 'completed');
+      const overdueCount = open.filter(t => t.status === 'overdue').length;
+      const readyPay = open.filter(t => t.isPayment);
+      const verifiedPay = readyPay.filter(t => t.payChecks.liveVideo && t.payChecks.cleanup && t.payChecks.details).length;
+      const st = calcStreak();
+      const recent7 = state.attendance.slice(-7);
+
+      document.getElementById('kpi-row').innerHTML = `
+        <div class="lg:col-span-7 dark-card rounded-[28px] p-5 sm:p-6 flex flex-col justify-between gap-5">
+          <div class="grid grid-cols-3 gap-3">
+            <div>
+              <div class="text-xs text-slate-400 mb-1">Overdue 24h+</div>
+              <div class="text-2xl sm:text-3xl font-light tabular text-white">${overdueCount} <span class="text-xs text-rose-400 font-semibold">items</span></div>
+            </div>
+            <div>
+              <div class="text-xs text-slate-400 mb-1">Active Site Tasks</div>
+              <div class="text-2xl sm:text-3xl font-light tabular text-white">${open.length} <span class="text-xs text-slate-400 font-normal">open</span></div>
+            </div>
+            <div>
+              <div class="text-xs text-slate-400 mb-1">Daily Streak</div>
+              <div class="text-2xl sm:text-3xl font-light tabular text-white">${st.streak} <span class="text-xs text-[#b8ff1a] font-semibold">days</span></div>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex items-center justify-between text-[11px] text-slate-400">
+              <span>Last ${recent7.length} Day(s) · Full History Saved Permanently</span>
+              <span>${st.missed ? `<span class="text-rose-400 font-semibold">${st.missed} total missed</span>` : '<span class="text-[#b8ff1a] font-semibold">0 Missed</span>'}</span>
+            </div>
+            <div class="grid grid-cols-7 gap-2">
+              ${recent7.map(a => {
+                const barCls = a.status === 'done' ? 'bg-[#b8ff1a]' : a.status === 'missed' ? 'bg-rose-500' : a.status === 'off' ? 'bg-white/10' : 'bg-amber-400/70';
+                const icon = a.status === 'done' ? '✓' : a.status === 'missed' ? '✕' : a.status === 'off' ? '–' : '•';
+                return `
+                  <div class="space-y-1.5" title="${esc(a.date)}">
+                    <div class="h-2 rounded-full ${barCls}"></div>
+                    <div class="flex items-center justify-between text-[11px]">
+                      <span class="text-slate-400">${esc(a.label)}</span>
+                      <span class="font-bold ${a.status === 'done' ? 'text-[#b8ff1a]' : a.status === 'missed' ? 'text-rose-400' : 'text-slate-500'}">${icon}</span>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-5 dark-card rounded-[28px] p-5 sm:p-6 flex flex-col justify-between gap-4">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="text-xs text-slate-400 mb-1">Vendor Payment Gate</div>
+              <div class="text-2xl sm:text-3xl font-light tabular text-white">${verifiedPay} / ${readyPay.length} <span class="text-xs text-slate-400">verified</span></div>
+            </div>
+            <span class="px-3 py-1 rounded-full bg-white/10 text-[11px] text-slate-300 font-medium">Live Video Required</span>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2.5 items-end">
+            <div class="dark-subcard rounded-2xl p-3">
+              <div class="text-[11px] text-slate-400">Burewala</div>
+              <div class="text-sm font-bold text-white mt-2">${open.filter(t => t.site === 'Burewala House').length} open</div>
+            </div>
+            <div class="rounded-2xl p-3.5 bg-[#b8ff1a] text-[#101319] shadow-lg">
+              <div class="text-[11px] font-bold opacity-75">Ennis + Clinics</div>
+              <div class="text-base font-extrabold mt-2">${open.filter(t => t.site === 'Ennis Property' || t.site === 'Mesquite / Clinics').length} active</div>
+            </div>
+            <div class="flex flex-col gap-2">
+              <button type="button" id="btn-card-wa" class="w-full py-2.5 px-3 rounded-full bg-white text-[#101319] text-xs font-extrabold hover:bg-slate-100 transition">Check-In</button>
+              <button type="button" id="btn-card-chase" class="w-full py-2 px-3 rounded-full bg-white/10 text-slate-200 text-[11px] font-semibold hover:bg-white/20 transition">Chase WA</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function filteredTasks() {
+      const q = state.search.trim().toLowerCase();
+      return state.tasks.filter(t => {
+        if (state.pillFilter === 'overdue' && t.status !== 'overdue') return false;
+        if (state.pillFilter === 'active' && t.status !== 'active' && t.status !== 'waiting') return false;
+        if (state.pillFilter === 'completed' && t.status !== 'completed') return false;
+        if (state.siteFilter !== 'all' && t.site !== state.siteFilter) return false;
+        if (state.statusFilter !== 'all' && t.status !== state.statusFilter) return false;
+        if (q && !(t.title.toLowerCase().includes(q) || t.vendor.toLowerCase().includes(q) || t.site.toLowerCase().includes(q) || t.lastAction.toLowerCase().includes(q))) return false;
+        return true;
+      });
+    }
+
+    function renderTasksWorkspace() {
+      const list = filteredTasks();
+      if (list.length && !list.some(t => t.id === state.selectedId)) state.selectedId = list[0].id;
+      const sel = state.tasks.find(t => t.id === state.selectedId) || list[0] || state.tasks[0];
+      const overdueCount = state.tasks.filter(t => t.status === 'overdue').length;
+
+      return `
+        <section class="rounded-[30px] bg-white text-[#151921] p-4 sm:p-6 shadow-2xl">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <h2 class="text-base font-bold text-[#151921]">Site & Vendor Queue</h2>
+            <div class="inline-flex items-center p-1 rounded-full bg-[#151921] text-slate-300 text-xs font-semibold">
+              <button type="button" data-pill="all" class="px-3.5 py-1.5 rounded-full transition ${state.pillFilter === 'all' ? 'bg-[#b8ff1a] text-[#101319] font-bold' : ''}">All (${state.tasks.length})</button>
+              <button type="button" data-pill="overdue" class="px-3.5 py-1.5 rounded-full transition ${state.pillFilter === 'overdue' ? 'bg-[#b8ff1a] text-[#101319] font-bold' : ''}">Overdue (${overdueCount})</button>
+              <button type="button" data-pill="active" class="px-3.5 py-1.5 rounded-full transition ${state.pillFilter === 'active' ? 'bg-[#b8ff1a] text-[#101319] font-bold' : ''}">Active</button>
+              <button type="button" data-pill="completed" class="px-3.5 py-1.5 rounded-full transition ${state.pillFilter === 'completed' ? 'bg-[#b8ff1a] text-[#101319] font-bold' : ''}">Done</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div class="lg:col-span-5 space-y-2 max-h-[540px] overflow-y-auto pr-1">
+              ${list.length ? list.map(t => {
+                const active = sel && t.id === sel.id;
+                const sm = statusMeta(t.status);
+                return `
+                  <button type="button" data-select="${t.id}" class="w-full text-left px-4 py-3.5 rounded-full transition flex items-center justify-between gap-3 ${
+                    active ? 'bg-[#151921] text-white shadow-lg' : 'hover:bg-slate-100 text-[#151921]'
+                  }">
+                    <div class="min-w-0">
+                      <div class="text-xs font-bold truncate">${esc(t.code)} · ${esc(t.title)}</div>
+                      <div class="text-[11px] ${active ? 'text-slate-400' : 'text-slate-500'} truncate mt-0.5">${esc(t.site)} · ${esc(t.vendor)}</div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      <span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${active ? 'bg-white text-[#151921]' : sm.light}">${sm.label}</span>
+                    </div>
+                  </button>
+                `;
+              }).join('') : `<div class="p-8 text-center text-xs text-slate-400">No tasks match these filters.</div>`}
+            </div>
+
+            <div class="lg:col-span-7 rounded-[26px] bg-[#181c24] text-white p-5 sm:p-6 flex flex-col justify-between gap-4">
+              ${sel ? `
+                <div class="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-4">
+                  <div>
+                    <div class="text-[11px] text-slate-400">Task details</div>
+                    <div class="flex items-center gap-2 mt-1 flex-wrap">
+                      <span class="text-xl font-light tabular">${esc(sel.code)}</span>
+                      <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${statusMeta(sel.status).cls}">${statusMeta(sel.status).label}</span>
+                    </div>
+                    <div class="text-sm font-semibold text-white mt-1">${esc(sel.title)}</div>
+                  </div>
+                  <div class="text-right">
+                    <div class="text-[11px] text-slate-400">Site / Vendor</div>
+                    <div class="text-sm font-semibold text-white mt-0.5">${esc(sel.site)}</div>
+                    <div class="text-xs text-[#b8ff1a]">${esc(sel.vendor)}</div>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div class="dark-subcard rounded-2xl p-3.5">
+                    <div class="text-[11px] text-slate-400">Last Updated (PKT)</div>
+                    <div class="text-sm font-semibold text-white mt-1 tabular">${esc(sel.lastUpdated)}</div>
+                    <div class="text-[11px] text-slate-400 mt-1">Quote: ${esc(sel.amount || 'TBD')}</div>
+                  </div>
+                  <div class="dark-subcard rounded-2xl p-3.5">
+                    <div class="text-[11px] text-slate-400">Next Follow-Up</div>
+                    <div class="text-sm font-semibold text-[#b8ff1a] mt-1 tabular">${esc(sel.nextFollowUp)}</div>
+                    <div class="text-[11px] text-slate-400 mt-1">Must update on/before</div>
+                  </div>
+                  <div class="dark-subcard rounded-2xl p-3.5">
+                    <div class="text-[11px] text-slate-400">Current Blocker</div>
+                    <div class="text-xs font-medium text-slate-200 mt-1 leading-snug">${esc(sel.blocker || 'None')}</div>
+                  </div>
+                </div>
+
+                <div class="space-y-3 pt-1">
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label class="block text-[11px] text-slate-400 mb-1">Status</label>
+                      <select id="edit-status" class="w-full px-3 py-2.5 rounded-2xl bg-[#11151c] border border-white/10 text-xs text-white">
+                        <option value="active" ${sel.status==='active'?'selected':''}>In Progress</option>
+                        <option value="waiting" ${sel.status==='waiting'?'selected':''}>Waiting Vendor</option>
+                        <option value="overdue" ${sel.status==='overdue'?'selected':''}>Overdue / Delayed</option>
+                        <option value="ready_pay" ${sel.status==='ready_pay'?'selected':''}>Move to Payment Gate</option>
+                        <option value="completed" ${sel.status==='completed'?'selected':''}>Completed</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-[11px] text-slate-400 mb-1">Next Follow-Up Date (Required)</label>
+                      <input id="edit-nextdate" type="date" value="${esc(sel.nextFollowUp)}" class="w-full px-3 py-2.5 rounded-2xl bg-[#11151c] border border-white/10 text-xs text-white" />
+                    </div>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] text-slate-400 mb-1">Today's Action Taken (Required — no blank saves)</label>
+                    <textarea id="edit-action" rows="2" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#11151c] border border-white/10 text-xs text-white leading-relaxed" placeholder="Example: Called Chino at 11 AM, confirmed Mesquite visit Thu 2 PM">${esc(sel.lastAction)}</textarea>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] text-slate-400 mb-1">Blocker / Who We're Waiting On</label>
+                    <input id="edit-blocker" type="text" value="${esc(sel.blocker)}" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#11151c] border border-white/10 text-xs text-white" />
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/10">
+                  <button type="button" id="btn-delete-task" class="px-3.5 py-2 rounded-full bg-white/10 hover:bg-rose-500/20 text-xs text-slate-300 hover:text-rose-300 transition">Delete</button>
+                  <button type="button" id="btn-save-update" class="px-6 py-2.5 rounded-full lime-btn text-xs font-extrabold shadow-lg transition">Save Daily Update</button>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderPaymentGate() {
+      const items = state.tasks.filter(t => t.isPayment || t.status === 'ready_pay');
+      return `
+        <section class="rounded-[30px] bg-white text-[#151921] p-5 sm:p-6 shadow-2xl space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold">Before-Payment Verification Gate</h2>
+              <p class="text-xs text-slate-500">Name & amount only (never store phone or account numbers here). Complete all 3 checks before requesting payment.</p>
+            </div>
+            <span class="px-3 py-1 rounded-full bg-[#151921] text-[#b8ff1a] text-xs font-bold">${items.length} Vendor Items</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${items.map(t => {
+              const ready = t.payChecks.liveVideo && t.payChecks.cleanup && t.payChecks.details;
+              return `
+                <div class="rounded-[24px] bg-[#181c24] text-white p-5 space-y-3">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <div class="text-[11px] text-slate-400">${esc(t.site)} · ${esc(t.vendor)}</div>
+                      <div class="text-sm font-bold text-white mt-0.5">${esc(t.title)}</div>
+                      <div class="text-xs text-[#b8ff1a] mt-1">${esc(t.payInfo || t.amount)}</div>
+                    </div>
+                    <span class="px-3 py-1 rounded-full text-[10px] font-extrabold ${ready ? 'bg-[#b8ff1a] text-[#101319]' : 'bg-rose-500/20 text-rose-300'}">${ready ? 'APPROVED TO REQUEST' : 'HOLD PAYMENT'}</span>
+                  </div>
+                  <div class="space-y-2 text-xs">
+                    <label class="flex items-center gap-2.5 p-2.5 rounded-xl dark-subcard cursor-pointer">
+                      <input type="checkbox" data-paycheck="${t.id}:liveVideo" ${t.payChecks.liveVideo ? 'checked' : ''} class="accent-[#b8ff1a] w-4 h-4" />
+                      <span>1. Live video or onsite verification done (not just vendor photos)</span>
+                    </label>
+                    <label class="flex items-center gap-2.5 p-2.5 rounded-xl dark-subcard cursor-pointer">
+                      <input type="checkbox" data-paycheck="${t.id}:cleanup" ${t.payChecks.cleanup ? 'checked' : ''} class="accent-[#b8ff1a] w-4 h-4" />
+                      <span>2. Cleanup & debris haul-off confirmed</span>
+                    </label>
+                    <label class="flex items-center gap-2.5 p-2.5 rounded-xl dark-subcard cursor-pointer">
+                      <input type="checkbox" data-paycheck="${t.id}:details" ${t.payChecks.details ? 'checked' : ''} class="accent-[#b8ff1a] w-4 h-4" />
+                      <span>3. Exact recipient name & invoice amount verified</span>
+                    </label>
+                  </div>
+                  <button type="button" data-send-pay="${t.id}" ${ready ? '' : 'disabled'} class="w-full py-2.5 rounded-full text-xs font-extrabold transition ${ready ? 'lime-btn' : 'bg-white/10 text-slate-500 cursor-not-allowed'}">
+                    ${ready ? 'Send Verified Payment Request on WhatsApp' : 'Complete All 3 Checks to Unlock Payment Request'}
+                  </button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    function renderManagerView() {
+      const missedDays = state.attendance.filter(a => a.status === 'missed');
+      return `
+        <section class="rounded-[30px] bg-white text-[#151921] p-5 sm:p-6 shadow-2xl space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base font-bold">Manager Accountability & Permanent Audit Log</h2>
+              <p class="text-xs text-slate-500">Full attendance (${state.attendance.length} days) & logs in separate sheets · Manager actions never credit employee attendance.</p>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button type="button" id="btn-demo-lock" class="px-4 py-2 rounded-full bg-rose-100 hover:bg-rose-200 text-rose-700 text-xs font-bold transition">Preview Missed-Day Lock</button>
+              <button type="button" id="btn-mgr-chase" class="px-4 py-2 rounded-full bg-[#151921] text-[#b8ff1a] text-xs font-bold transition">1-Tap WhatsApp Chase</button>
+            </div>
+          </div>
+
+          ${missedDays.length ? `
+            <div class="rounded-2xl bg-rose-50 border border-rose-200 p-4">
+              <div class="text-xs font-bold text-rose-700 mb-1">Permanent Missed Days (${missedDays.length})</div>
+              <div class="flex flex-wrap gap-1.5">
+                ${missedDays.map(m => `<span class="px-2.5 py-1 rounded-full bg-rose-600 text-white text-[11px] font-bold">${esc(m.date)} (${esc(m.label)})</span>`).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="rounded-[24px] bg-[#181c24] text-white p-5 space-y-2.5 max-h-[420px] overflow-y-auto">
+            <div class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Timestamped Update History (${state.logs.length})</div>
+            ${state.logs.length ? state.logs.map(l => `
+              <div class="dark-subcard rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <div class="text-xs font-bold text-white">${esc(l.task)} <span class="text-slate-400 font-normal">· ${esc(l.site)}</span></div>
+                  <div class="text-xs text-slate-300 mt-1">${esc(l.note)}</div>
+                </div>
+                <span class="text-[11px] text-[#b8ff1a] font-semibold shrink-0 tabular">${esc(l.ts)}</span>
+              </div>
+            `).join('') : '<div class="text-xs text-slate-400 py-4 text-center">No updates logged yet. Real employee updates will appear here automatically.</div>'}
+          </div>
+        </section>
+      `;
+    }
+
+    function render() {
+      ['tasks', 'payments', 'manager'].forEach(k => {
+        const b = document.getElementById('tab-' + k);
+        b.className = `px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
+          state.tab === k ? 'bg-[#b8ff1a] text-[#101319]' : 'text-slate-600 hover:text-[#101319]'
+        }`;
+      });
+      const activeFilters = (state.siteFilter !== 'all' ? 1 : 0) + (state.statusFilter !== 'all' ? 1 : 0) + (state.search.trim() ? 1 : 0);
+      document.getElementById('filter-count').textContent = activeFilters;
+      document.getElementById('filter-row').classList.toggle('hidden', state.tab !== 'tasks');
+
+      renderKpiRow();
+      const ws = document.getElementById('main-workspace');
+      if (state.tab === 'tasks') ws.innerHTML = renderTasksWorkspace();
+      else if (state.tab === 'payments') ws.innerHTML = renderPaymentGate();
+      else ws.innerHTML = renderManagerView();
+
+      bindDynamic();
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function bindDynamic() {
+      const wa1 = document.getElementById('btn-card-wa');
+      if (wa1) wa1.onclick = () => openWhatsApp(buildCheckInText());
+      const ch1 = document.getElementById('btn-card-chase');
+      if (ch1) ch1.onclick = () => openWhatsApp(buildChaseText());
+
+      document.querySelectorAll('[data-pill]').forEach(b => {
+        b.onclick = () => { state.pillFilter = b.dataset.pill; render(); };
+      });
+      document.querySelectorAll('[data-select]').forEach(b => {
+        b.onclick = () => { state.selectedId = b.dataset.select; render(); };
+      });
+
+      const saveBtn = document.getElementById('btn-save-update');
+      if (saveBtn) saveBtn.onclick = () => {
+        const t = state.tasks.find(x => x.id === state.selectedId);
+        if (!t) return;
+        const action = document.getElementById('edit-action').value.trim();
+        const nextDate = document.getElementById('edit-nextdate').value;
+        if (action.length < 8) { showToast('Enter a real update (at least 8 characters)'); return; }
+        if (!nextDate) { showToast('Select a next follow-up date'); return; }
+        t.status = document.getElementById('edit-status').value;
+        if (t.status === 'ready_pay') t.isPayment = true;
+        t.lastAction = action;
+        t.blocker = document.getElementById('edit-blocker').value.trim();
+        t.nextFollowUp = nextDate;
+        t.lastUpdated = pktDate(0);
+        // Employee update from My Tasks -> credits attendance
+        persistSingleTask(t, { ts: pktTimestamp(), site: t.site, task: t.title, status: t.status, note: action }, true);
+        render();
+        showToast('Daily update saved & logged!');
+      };
+
+      const delBtn = document.getElementById('btn-delete-task');
+      if (delBtn) delBtn.onclick = () => {
+        const t = state.tasks.find(x => x.id === state.selectedId);
+        if (!t) return;
+        persistDeleteTask(t.id, t.title, t.site);
+        render();
+        showToast('Task removed');
+      };
+
+      document.querySelectorAll('[data-paycheck]').forEach(cb => {
+        cb.onchange = () => {
+          const [id, key] = cb.dataset.paycheck.split(':');
+          const t = state.tasks.find(x => x.id === id);
+          if (!t) return;
+          t.payChecks[key] = cb.checked;
+          t.lastUpdated = pktDate(0);
+          // Employee verification in Payment Gate -> credits attendance
+          persistSingleTask(t, { ts: pktTimestamp(), site: t.site, task: t.title, status: t.status, note: 'Payment check ' + key + ': ' + (cb.checked ? 'Verified' : 'Unchecked') }, true);
+          render();
+        };
+      });
+      document.querySelectorAll('[data-send-pay]').forEach(b => {
+        b.onclick = () => {
+          const t = state.tasks.find(x => x.id === b.dataset.sendPay);
+          if (!t) return;
+          const msg = `*Verified Payment Request — ${t.site}*\nTask: ${t.title}\nPayee & Amount: ${t.payInfo || t.amount}\n✅ Live video verified\n✅ Cleanup confirmed\n✅ Recipient name & amount verified\n\n@Rao Kamran Ali MD @Emma`;
+          openWhatsApp(msg);
+        };
+      });
+
+      const demoLock = document.getElementById('btn-demo-lock');
+      if (demoLock) demoLock.onclick = () => checkWorkdayLock(true);
+      const mgrChase = document.getElementById('btn-mgr-chase');
+      if (mgrChase) mgrChase.onclick = () => openWhatsApp(buildChaseText());
+    }
+
+    document.getElementById('tab-tasks').onclick = () => { state.tab = 'tasks'; render(); };
+    document.getElementById('tab-payments').onclick = () => { state.tab = 'payments'; render(); };
+    document.getElementById('tab-manager').onclick = () => { state.tab = 'manager'; render(); };
+    document.getElementById('btn-wa-checkin').onclick = () => openWhatsApp(buildCheckInText());
+    document.getElementById('btn-wa-mobile').onclick = () => openWhatsApp(buildCheckInText());
+    document.getElementById('filter-site').onchange = e => { state.siteFilter = e.target.value; render(); };
+    document.getElementById('filter-status').onchange = e => { state.statusFilter = e.target.value; render(); };
+    document.getElementById('search-input').oninput = e => { state.search = e.target.value; render(); };
+
+    const openAdd = () => { document.getElementById('add-nextdate').value = pktDate(1); document.getElementById('add-modal').classList.remove('hidden'); };
+    const closeAdd = () => { document.getElementById('add-modal').classList.add('hidden'); document.getElementById('add-form').reset(); };
+    document.getElementById('btn-open-add').onclick = openAdd;
+    document.getElementById('btn-open-add-mobile').onclick = openAdd;
+    document.getElementById('add-close').onclick = closeAdd;
+    document.getElementById('add-cancel').onclick = closeAdd;
+    document.getElementById('add-form').onsubmit = e => {
+      e.preventDefault();
+      // Adding from Manager View does NOT credit employee attendance or mark lastUpdated as today
+      const isManagerAction = state.tab === 'manager';
+      const t = {
+        id: 'ar_' + Date.now(),
+        code: '#' + Math.floor(500 + Math.random() * 400),
+        title: document.getElementById('add-title').value.trim(),
+        site: document.getElementById('add-site').value,
+        vendor: document.getElementById('add-vendor').value.trim(),
+        status: 'active',
+        amount: document.getElementById('add-amount').value.trim() || 'TBD',
+        lastUpdated: isManagerAction ? pktDate(-1) : pktDate(0),
+        nextFollowUp: document.getElementById('add-nextdate').value,
+        lastAction: document.getElementById('add-note').value.trim(),
+        blocker: 'None',
+        isPayment: false,
+        payChecks: { liveVideo: false, cleanup: false, details: false },
+        payInfo: ''
+      };
+      state.tasks.unshift(t);
+      state.selectedId = t.id;
+      persistSingleTask(t, { ts: pktTimestamp(), site: t.site, task: t.title, status: 'active', note: (isManagerAction ? '[Manager Added] ' : 'Added: ') + t.lastAction }, !isManagerAction);
+      closeAdd();
+      if (!isManagerAction) state.tab = 'tasks';
+      render();
+      showToast(isManagerAction ? 'Task assigned (no employee attendance credit)' : 'Task added!');
+    };
+
+    document.getElementById('btn-submit-lock').onclick = () => {
+      const cards = Array.from(document.querySelectorAll('[data-lock-id]'));
+      for (const c of cards) {
+        if (c.querySelector('.lock-action').value.trim().length < 6) {
+          showToast('Please fill in what happened for every overdue task');
+          return;
+        }
+      }
+      const updatedTasks = [];
+      cards.forEach(c => {
+        const t = state.tasks.find(x => x.id === c.dataset.lockId);
+        if (!t) return;
+        t.lastAction = '[Catch-Up] ' + c.querySelector('.lock-action').value.trim();
+        t.blocker = c.querySelector('.lock-blocker').value.trim();
+        t.nextFollowUp = c.querySelector('.lock-next').value || pktDate(0);
+        t.lastUpdated = pktDate(0);
+        if (t.status === 'overdue') t.status = 'active';
+        updatedTasks.push(t);
+      });
+      const logEntry = { ts: pktTimestamp(), site: 'All Sites', task: 'Missed-Day Catch-Up Completed', status: 'active', note: 'Resolved missed-day lock for ' + state.missedDate };
+      // Employee catch-up marks today done while keeping missedDate permanently missed
+      const today = pktDate(0);
+      const todayRow = state.attendance.find(a => a.date === today);
+      if (todayRow) { todayRow.status = 'done'; todayRow.count = (todayRow.count || 0) + updatedTasks.length; }
+      else state.attendance.push({ date: today, label: pktDayLabel(0), status: 'done', count: updatedTasks.length });
+      state.logs.unshift(logEntry);
+      saveLocalCache();
+
+      if (isAppsScript()) {
+        google.script.run
+          .withSuccessHandler(res => { if (res && res.data) applyServerData(res.data); render(); })
+          .withFailureHandler(() => showToast('Catch-up sync retry needed'))
+          .submitCatchUp(updatedTasks, logEntry);
+      }
+      document.getElementById('lock-modal').classList.add('hidden');
+      render();
+      showToast('Catch-up logged — board unlocked!');
+    };
+
+    loadState();
+    checkWorkdayLock();
+    render();
+  </script>
 </body>
 </html>
